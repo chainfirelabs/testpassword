@@ -13,7 +13,7 @@ Compose only ever **pulls**; it never builds. Three images come from this repo �
 | --- | --- |
 | `PWNED_REGISTRY` | `ghcr.io` |
 | `PWNED_IMAGE_NAMESPACE` | `chainfirelabs/testpassword` |
-| `PWNED_IMAGE_TAG` | `latest` |
+| `PWNED_IMAGE_TAG` | `latest` (space-separate several tags to push each) |
 
 Point these at any registry — GitLab, ECR, Harbor, a mirror — by setting them in
 `.env`. Pin `PWNED_IMAGE_TAG` to a release tag or a `sha-<commit>` tag in
@@ -38,7 +38,7 @@ ci/build.sh --dry-run --push   # print the commands without running them
 | --- | --- | --- | --- |
 | Registry | `ghcr.io` | `$CI_REGISTRY` | `$PWNED_REGISTRY` |
 | Namespace | `$GITHUB_REPOSITORY`, lowercased | `$CI_REGISTRY_IMAGE` | `$PWNED_IMAGE_NAMESPACE` |
-| Tags | ref name, `sha-<12>`, `latest` on default branch | same | `$PWNED_IMAGE_TAG` |
+| Tags | ref name, `sha-<12>`, `latest` on default branch; `X.Y.Z` too for a `vX.Y.Z` tag | same | `$PWNED_IMAGE_TAG` |
 | Credentials | `$GITHUB_TOKEN` | `$CI_REGISTRY_USER` / `$CI_REGISTRY_PASSWORD` | your `docker login` |
 
 `PWNED_REGISTRY`, `PWNED_IMAGE_NAMESPACE` and `PWNED_IMAGE_TAG` override the
@@ -47,7 +47,29 @@ registry without editing the pipeline. Local builds read them from the `.env` at
 the repository root.
 
 Both pipelines build all three images on every merge request / pull request and
-publish only from the default branch and version tags.
+publish only from the default branch and version tags. In GitHub Actions the
+images also carry `org.opencontainers.image.source`, which links each GHCR
+package to the repository.
+
+## Publishing the Helm chart
+
+`ci/publish-chart.sh` packages `deploy/helm/testpassword` and publishes it,
+skipping a chart version that is already there:
+
+- **GitHub Actions** pushes it to `oci://ghcr.io/<owner>/<repo>/charts`
+  (lowercased) on a `vX.Y.Z` tag, after the images are built. The chart job
+  first checks that the chart's `appVersion` matches the tag, because the chart
+  pulls `v<appVersion>` by default.
+- **GitLab CI** uploads it to the project's Package Registry (Helm channel
+  `$PWNED_HELM_CHANNEL`, default `stable`).
+
+Set `PWNED_CHART_REPO` (`oci://host/path`) to push to another OCI registry
+instead. To release: bump `appVersion` (and `version`) in `Chart.yaml`, commit,
+then push the matching `vX.Y.Z` tag.
+
+New GHCR packages may start out private. After the first release, set each
+package (`pwned-api`, `pwned-api-s3`, `pwned-downloader` and
+`charts/testpassword`) to public under the organisation's Packages settings.
 
 ## Building behind a proxy
 
@@ -79,7 +101,7 @@ masked CI/CD variable or GitHub Actions secret.
 
 ## Pulling base images through a registry mirror
 
-Builds pull from three registries — `docker.io` (`python:3.13-slim-trixie`),
+Builds pull from three registries — `docker.io` (`python:3.13.18-slim-trixie`),
 `gcr.io` (distroless) and `mcr.microsoft.com` (the .NET SDK that compiles the
 downloader). On a runner without direct internet access, mirror all three.
 
@@ -162,9 +184,12 @@ will not build a container builder from `DOCKER_HOST` plus TLS environment
 variables alone. With `PWNED_BUILDKIT_CONFIG` unset none of that runs and the
 default builder is used.
 
-Digest pinning and mirroring compose cleanly: the pinned `@sha256:` is verified
-after the pull regardless of which host served it, so a mirror cannot alter what
-you build.
+Images are pinned by version tag, never by `@sha256:` digest, so rebuilding
+picks up the base images' security patches. Use the most specific tag the
+publisher offers (`python:3.13.18-slim-trixie`, `dotnet/sdk:10.0.404`,
+`traefik:v3.8.0`); distroless has no versioned tags, so `:nonroot` it is. A
+mirror then serves whatever that tag points to, so only mirror registries you
+trust.
 
 ## Development and verification
 
@@ -178,6 +203,10 @@ python3 src/api/main.py
 python3 -m unittest discover -s tests -v
 node tests/test_web.cjs
 (cd src/client && go test ./... && go vet ./...)
+
+# Helm chart: lint, render and check every profile in deploy/helm/testpassword/ci.
+# Needs helm and PyYAML; fetches a pinned, checksum-verified kubeconform if missing.
+sh ci/check-chart.sh
 
 # Requires the built S3 image; starts disposable storage with no host ports:
 python3 tests/integration_s3.py

@@ -1,0 +1,149 @@
+# TestPassword Helm chart. See README.md for install recipes per backend.
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Images: <registry>/<namespace>/<name>:<tag>, where <name> is pwned-api,
+# pwned-api-s3 or pwned-downloader.
+image:
+  registry: ghcr.io
+  namespace: chainfirelabs/testpassword
+  tag: ""                    # default: "v" + .Chart.AppVersion (the git tag CI builds)
+  pullPolicy: IfNotPresent
+  pullSecrets: []            # [{name: my-registry-secret}]
+
+# Where the API reads the breach data from:
+#   dir  (default)  range files on a mounted volume (PVC or NFS). Refreshes
+#                   rewrite files in place: until validation finishes, a miss
+#                   means "not found yet", not "not breached".
+#   s3              an S3-compatible bucket you provide. Refreshes switch to
+#                   the new data atomically, but each one adds ~137 GiB of
+#                   objects to the bucket.
+backend: dir
+
+dir:
+  # How pods reach the data (all can be NFS; see README "Directory storage"):
+  #   pvc            the chart creates a PVC from a StorageClass (e.g. nfs-csi)
+  #   nfs            the chart mounts an NFS export directly; no CSI driver
+  #   existingClaim  a PVC made outside the chart
+  type: pvc
+  pvc:                       # type=pvc; size/accessModes/keep also apply to nfs + mode=pv
+    storageClass: ""         # "" = the cluster's default StorageClass
+    size: 200Gi              # both formats use ~141 GiB on disk today, in ~2.1M files
+    accessModes: [ReadWriteMany]   # ReadWriteOnce is allowed; NOTES.txt explains the catch
+    annotations: {}
+    keep: true               # helm.sh/resource-policy: keep (uninstall leaves the data)
+  nfs:                       # type=nfs
+    server: ""               # required, e.g. nfs.example.lan
+    path: ""                 # required, e.g. /export/testpassword
+    # inline: an nfs volume in each pod; needs nothing else, takes no mount options.
+    # pv:     a static PV + PVC made by the chart; takes mountOptions, but Helm
+    #         needs permission to create (cluster-scoped) PersistentVolumes.
+    mode: inline
+    mountOptions: []         # mode=pv only, e.g. [nfsvers=4.2, nconnect=8, noatime]
+  existingClaim: ""          # type=existingClaim
+
+# backend=s3: a bucket you provide by URL and keys. The chart never creates
+# buckets or runs an S3 server.
+s3:
+  endpoint: ""               # required, e.g. https://s3.example.com
+  allowInsecureEndpoint: false   # set true to permit an http:// endpoint
+  bucket: ""                 # required; must already exist
+  region: us-east-1
+  # API credentials: an existing Secret with keys accessKey and secretKey,
+  # or the keys inline (rendered into a chart-managed Secret). Not both.
+  existingSecret: ""
+  accessKey: ""
+  secretKey: ""
+  # Optional separate credentials for ingest, which writes to the bucket; lets
+  # the API keep read-only keys. Unset = ingest uses the API credentials.
+  ingest:
+    existingSecret: ""
+    accessKey: ""
+    secretKey: ""
+
+api:
+  replicas: 2
+  cacheSize: 512             # PWNED_CACHE_SIZE: range files kept in memory per pod
+  resources: {}
+  podAnnotations: {}
+  # No fsGroup: the API only reads world-readable files, and an fsGroup would
+  # make the kubelet re-own ~2.1M files every time an API pod starts.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile: {type: RuntimeDefault}
+  containerSecurityContext:
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities: {drop: [ALL]}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podDisruptionBudget:
+    enabled: true            # rendered only when replicas > 1
+    minAvailable: 1
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: true
+  className: ""
+  annotations: {}            # e.g. cert-manager.io/cluster-issuer: letsencrypt
+  hosts:
+    - host: testpassword.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []                    # [{secretName: testpassword-tls, hosts: [testpassword.example.com]}]
+
+# Downloads the HIBP data, validates it and (backend=s3) publishes it. Runs as
+# a CronJob; start a run any time with:
+#   kubectl create job --from=cronjob/<release>-testpassword-ingest ingest-$(date +%s)
+ingest:
+  schedule: ""               # cron string; "" = CronJob rendered suspended (manual runs only)
+  timeZone: ""               # e.g. Europe/London; "" = the controller's time zone
+  runOnInstall: false        # also start a one-off Job when the release is first installed
+  formats: [sha1]            # [sha1, ntlm] also downloads NTLM (~63 GiB more); [ntlm] for NTLM only
+  extraArgs: []              # passed to the downloader, e.g. ["-o"]
+  # Outbound HTTP(S) proxy, e.g. Squid, for the download (and, with backend=s3,
+  # the upload). Ingest only: the API never needs the internet. Sets
+  # HTTPS_PROXY, HTTP_PROXY and NO_PROXY, upper and lower case.
+  proxy:
+    url: ""                  # e.g. http://squid.example.lan:3128
+    existingSecret: ""       # instead of url: a Secret with key `url`, for a URL with credentials
+    noProxy: "localhost,127.0.0.1,.svc,.cluster.local"   # add an S3 endpoint the proxy can't reach
+  activeDeadlineSeconds: 43200   # 12h; a full ingest takes hours, longer on NFS
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 604800   # the runOnInstall Job is removed a week after it ends
+  resources: {}
+  podAnnotations: {}
+  # fsGroup lets ingest write to a fresh volume; OnRootMismatch skips the
+  # recursive re-own once the volume root already matches. NFS ignores fsGroup:
+  # the export itself must let UID 1000 write (see README).
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile: {type: RuntimeDefault}
+  containerSecurityContext:
+    allowPrivilegeEscalation: false
+    capabilities: {drop: [ALL]}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  # backend=s3 only: where ingest downloads and validates before uploading.
+  # dir backend ingests straight into the data volume.
+  staging:
+    type: pvc                # pvc | emptyDir | existingClaim
+    pvc:
+      storageClass: ""
+      size: 200Gi
+      accessModes: [ReadWriteOnce]
+      keep: true             # keeps later downloads incremental across reinstalls
+    existingClaim: ""

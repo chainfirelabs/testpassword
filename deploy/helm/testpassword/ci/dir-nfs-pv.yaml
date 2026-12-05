@@ -1,0 +1,12 @@
+# NFS with no CSI driver: a chart-made static PV, so mount options apply.
+dir:
+  type: nfs
+  nfs:
+    server: nfs.example.lan
+    path: /export/testpassword
+    mode: pv
+    mountOptions: [nfsvers=4.2, nconnect=8, noatime]
+ingest:
+  schedule: "0 3 * * 0"
+  timeZone: Etc/UTC
+  runOnInstall: true

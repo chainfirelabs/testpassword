@@ -88,10 +88,15 @@ add_tag() {
     TAGS="$TAGS $1"
 }
 
+# A release tag vX.Y.Z is also published as X.Y.Z.
+release_tag() {
+    case "$1" in v[0-9]*) add_tag "${1#v}" ;; esac
+}
+
 # --------------------------------------------------------------------------
 # Where are we running?
 # --------------------------------------------------------------------------
-REGISTRY=""; NAMESPACE=""; TAGS=""; LOGIN_USER=""; LOGIN_PASSWORD=""
+REGISTRY=""; NAMESPACE=""; TAGS=""; LOGIN_USER=""; LOGIN_PASSWORD=""; SOURCE_URL=""
 
 if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
     CI_KIND=github
@@ -105,8 +110,12 @@ if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
     fi
     LOGIN_USER="${GITHUB_ACTOR:-}"
     LOGIN_PASSWORD="${GITHUB_TOKEN:-}"
+    # Links each GHCR package to this repository, so it shows on the repo page
+    # and inherits the repository's access settings.
+    [ -n "${GITHUB_REPOSITORY:-}" ] && SOURCE_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}"
     if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
         add_tag "${GITHUB_REF_NAME}"
+        release_tag "${GITHUB_REF_NAME}"
     else
         add_tag "$(printf '%s' "${GITHUB_REF_NAME:-dev}" | tr -c 'a-zA-Z0-9._-' '-')"
     fi
@@ -125,6 +134,7 @@ elif [ "${GITLAB_CI:-}" = "true" ]; then
     LOGIN_PASSWORD="${CI_REGISTRY_PASSWORD:-}"
     if [ -n "${CI_COMMIT_TAG:-}" ]; then
         add_tag "${CI_COMMIT_TAG}"
+        release_tag "${CI_COMMIT_TAG}"
     else
         add_tag "${CI_COMMIT_REF_SLUG:-dev}"
     fi
@@ -138,7 +148,8 @@ else
     if [ -f .env ]; then set -a; . ./.env; set +a; fi
     REGISTRY="${PWNED_REGISTRY:-ghcr.io}"
     NAMESPACE="${PWNED_IMAGE_NAMESPACE:-chainfirelabs/testpassword}"
-    add_tag "${PWNED_IMAGE_TAG:-latest}"
+    # Space-separated: PWNED_IMAGE_TAG="v1.0.0 1.0.0 latest" pushes each tag.
+    for _t in ${PWNED_IMAGE_TAG:-latest}; do add_tag "$_t"; done
 fi
 
 if [ -n "${PWNED_IMAGE_TAG:-}" ] && [ "$CI_KIND" != local ]; then
@@ -276,10 +287,13 @@ build_one() {
     [ -n "$BUILDER_NAME" ] && set -- "$@" --builder "$BUILDER_NAME"
     set -- "$@" --file "src/${_dockerfile}" --pull
     [ -n "$_target" ] && set -- "$@" --target "$_target"
-    [ "$BUILDX" = 1 ] && set -- "$@" --platform "$PLATFORMS"
+    # No provenance/SBOM attestations: they turn each tag into an index,
+    # which some registries reject and GitLab lists as 0 B.
+    [ "$BUILDX" = 1 ] && set -- "$@" --platform "$PLATFORMS" --provenance=false --sbom=false
     for _tag in $TAGS; do
         set -- "$@" --tag "${REGISTRY}/${NAMESPACE}/${_name}:${_tag}"
     done
+    [ -n "$SOURCE_URL" ] && set -- "$@" --label "org.opencontainers.image.source=${SOURCE_URL}"
     for _v in $PROXY_VARS; do
         _val=$(value_of "$_v")
         [ -n "$_val" ] && set -- "$@" --build-arg "${_v}=${_val}"

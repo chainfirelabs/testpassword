@@ -74,7 +74,7 @@ services:
       retries: 3
 
   traefik:
-    image: traefik:v3.7@sha256:5203c3f39ca70de6790d964624e042463ffbd57715bc82be155cf224c0dd5144
+    image: traefik:v3.8.0
     command:
       - --providers.file.directory=/etc/traefik/dynamic
       - --entrypoints.web.address=:8080

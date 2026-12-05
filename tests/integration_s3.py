@@ -11,7 +11,7 @@ import subprocess
 import uuid
 
 name = 'pwned-review-' + uuid.uuid4().hex[:12]
-image = 'chrislusf/seaweedfs@sha256:08d516132314207d10c8e37cbffc1f32b147d870169688734cc61c6231625b62'
+image = 'chrislusf/seaweedfs:4.56'
 registry = os.environ.get('PWNED_REGISTRY', 'ghcr.io')
 namespace = os.environ.get('PWNED_IMAGE_NAMESPACE', 'chainfirelabs/testpassword')
 api_image = f"{registry}/{namespace}/pwned-api-s3:{os.environ.get('PWNED_IMAGE_TAG', 'latest')}"

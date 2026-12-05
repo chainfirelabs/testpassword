@@ -1,0 +1,2 @@
+# Defaults only: dir backend on a ReadWriteMany PVC from the default StorageClass.
+{}

@@ -20,8 +20,10 @@ or `--password`) is selected. A set-but-empty variable checks an empty password;
 an unset variable is an input error. Whitespace is preserved. Environment
 variables cannot represent a NUL byte.
 
-Use `--formats sha1`, `--formats ntlm`, or `--formats both` (the default) for
-password inputs. `--prompt` requires terminal stdin and never falls back to the
+For password inputs, `--formats available` (the default) checks every format the
+server has data for. `--formats sha1`, `--formats ntlm` or `--formats both` name
+them explicitly; the server refuses a format whose data it doesn't have, so the
+CLI exits `2`. `--prompt` requires terminal stdin and never falls back to the
 environment if terminal input fails. Only one explicit input may be selected.
 
 Plaintext passwords are no longer printed. The legacy `--password VALUE` flag

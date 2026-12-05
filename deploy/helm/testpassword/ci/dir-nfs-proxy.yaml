@@ -1,0 +1,10 @@
+# Inline NFS, downloading through an outbound proxy such as Squid.
+dir:
+  type: nfs
+  nfs:
+    server: nfs.example.lan
+    path: /export/testpassword
+    mode: inline
+ingest:
+  proxy:
+    url: http://squid.example.lan:3128

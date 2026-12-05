@@ -233,7 +233,7 @@ func TestMultipleResultExitCodes(t *testing.T) {
 		{"malformed JSON", `{"results":`, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			code, output := runResultCLI(t, tc.body)
+			code, output := runResultCLI(t, tc.body, "--formats", "both")
 			if code != tc.wantExit {
 				t.Fatalf("exit %d, want %d; output: %s", code, tc.wantExit, output)
 			}
@@ -241,6 +241,51 @@ func TestMultipleResultExitCodes(t *testing.T) {
 				t.Fatal("missing warning about another inconclusive check")
 			}
 		})
+	}
+}
+
+// By default the CLI lets the server pick the formats it has data for.
+func TestAvailableFormatsDefault(t *testing.T) {
+	negative := resultJSON("sha1", nil)
+	positive := resultJSON("sha1", map[string]any{"pwned": true, "count": 5})
+	ntlmNegative := resultJSON("ntlm", nil)
+	for _, tc := range []struct {
+		name       string
+		body       string
+		wantExit   int
+		wantOutput string
+	}{
+		{"sha1 only server, negative", `{"results":{"sha1":` + negative + `}}`, 0, "not pwned"},
+		{"sha1 only server, match", `{"results":{"sha1":` + positive + `}}`, 1, "PWNED"},
+		{"both formats", `{"results":{"sha1":` + negative + `,"ntlm":` + ntlmNegative + `}}`, 0, "NTLM"},
+		{"invalid returned result", `{"results":{"sha1":{"pwned":"x"}}}`, 2, "invalid"},
+		{"unknown format only", `{"results":{"other":` + negative + `}}`, 2, "no results"},
+		{"empty results", `{"results":{}}`, 2, "no results"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, output := runResultCLI(t, tc.body)
+			if code != tc.wantExit || !strings.Contains(output, tc.wantOutput) {
+				t.Fatalf("exit %d, output %q; want exit %d containing %q", code, output, tc.wantExit, tc.wantOutput)
+			}
+		})
+	}
+}
+
+func TestAvailableFormatsSendsNoFormats(t *testing.T) {
+	var body map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"results":{"sha1":`+resultJSON("sha1", nil)+`}}`)
+	}))
+	defer server.Close()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCLIHelper$", "--", "--api", server.URL)
+	cmd.Env = append(os.Environ(), "TESTPASSWORD_CLI_HELPER=1", passwordEnv+"=review-secret")
+	if output, _ := cmd.CombinedOutput(); cmd.ProcessState.ExitCode() != 0 {
+		t.Fatalf("exit %d: %s", cmd.ProcessState.ExitCode(), output)
+	}
+	if _, ok := body["formats"]; ok {
+		t.Fatalf("default request named formats: %v", body)
 	}
 }
 

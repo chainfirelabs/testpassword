@@ -7,8 +7,10 @@
 //	testpassword --prompt                    read a password without terminal echo
 //	testpassword                             read TESTPASSWORD_PASSWORD
 //
-// Password inputs are hashed server-side to the selected formats
-// (default: both sha1 and ntlm). Select a subset with --formats.
+// Password inputs are hashed server-side to the selected formats. By default
+// (--formats available) the server checks every format it has data for; name
+// formats explicitly with --formats sha1, ntlm or both, which fails if the
+// server lacks that data.
 // Explicit inputs override TESTPASSWORD_PASSWORD. The legacy --password flag
 // remains available, but exposes plaintext in process arguments.
 //
@@ -50,12 +52,13 @@ type lookupResult struct {
 
 type checkRequest struct {
 	Password string   `json:"password"`
-	Formats  []string `json:"formats"`
+	Formats  []string `json:"formats,omitempty"` // empty = every format the server has
 }
 
 type checkResponse struct {
 	Results      map[string]lookupResult `json:"results"`
 	resultErrors map[string]error
+	formats      []string // the formats checked, in order
 }
 
 type apiError struct {
@@ -68,7 +71,7 @@ func main() {
 		ntlmFlag     = flag.String("ntlm", "", "NTLM hash (32 hex) to look up directly")
 		passwordFlag = flag.String("password", "", "legacy plaintext input (exposed in process arguments); prefer --prompt or TESTPASSWORD_PASSWORD")
 		promptFlag   = flag.Bool("prompt", false, "read a password from the terminal without echo")
-		formatsFlag  = flag.String("formats", "both", "password hash formats: sha1, ntlm, or both (comma-separated)")
+		formatsFlag  = flag.String("formats", "available", "password hash formats: available (whatever the server has), sha1, ntlm, or both (comma-separated)")
 		apiFlag      = flag.String("api", "http://127.0.0.1:8000", "API base URL")
 		insecureFlag = flag.Bool("insecure", false, "skip HTTPS certificate and hostname verification (or set TESTPASSWORD_TLS_INSECURE=true)")
 		timeoutFlag  = flag.Duration("timeout", 10*time.Second, "HTTP request timeout")
@@ -150,7 +153,7 @@ func main() {
 		if err != nil {
 			fatal(err)
 		}
-		for _, f := range fmts {
+		for _, f := range resp.formats {
 			if err := resp.resultErrors[f]; err != nil {
 				resultErrors = append(resultErrors, err)
 			} else {
@@ -247,6 +250,9 @@ func printResult(r lookupResult, indent string) {
 
 func parseFormats(s string) ([]string, error) {
 	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "available" {
+		return nil, nil
+	}
 	if s == "both" {
 		return []string{"sha1", "ntlm"}, nil
 	}
@@ -257,7 +263,7 @@ func parseFormats(s string) ([]string, error) {
 			continue
 		}
 		if f != "sha1" && f != "ntlm" {
-			return nil, fmt.Errorf("invalid format %q (use sha1, ntlm, or both)", f)
+			return nil, fmt.Errorf("invalid format %q (use available, sha1, ntlm, or both)", f)
 		}
 		if !contains(out, f) {
 			out = append(out, f)
@@ -305,7 +311,18 @@ func doCheck(client *http.Client, base, password string, formats []string) (chec
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return checkResponse{}, fmt.Errorf("decoding response: %w", err)
 	}
-	cr := checkResponse{Results: make(map[string]lookupResult), resultErrors: make(map[string]error)}
+	if len(formats) == 0 {
+		// The server chose: check whichever known formats it returned.
+		for _, format := range []string{"sha1", "ntlm"} {
+			if _, ok := envelope.Results[format]; ok {
+				formats = append(formats, format)
+			}
+		}
+		if len(formats) == 0 {
+			return checkResponse{}, fmt.Errorf("API response contained no results")
+		}
+	}
+	cr := checkResponse{Results: make(map[string]lookupResult), resultErrors: make(map[string]error), formats: formats}
 	// Validate each requested format separately. A broken or missing result must
 	// not hide a confirmed match in another format, regardless of their order.
 	for _, format := range formats {

@@ -20,13 +20,14 @@ id=$(docker compose run -d ingest)        # download both formats, then publish 
 docker logs -f "$id"                      # progress; takes a few hours
 ```
 
-This host both uploads and serves, so its keys need write access. To serve from
-a separate machine with read-only keys, run
-[`../split/api-host`](../split/api-host/) there against the same bucket.
+This host both uploads and serves, so its keys need write access. To serve the
+same bucket from more machines, copy this folder to each one with read-only keys
+and run only `docker compose up -d` there, never `ingest`.
 
-A store with a private-CA certificate needs the same `AWS_CA_BUNDLE` and
-`s3-ca.pem` mount as `split/api-host`, added to `x-s3` and to each service that
-uses it.
+For a store whose certificate comes from a private CA, copy the CA certificate
+here as `s3-ca.pem` (mode 644; the API runs as UID 65532). Then add
+`AWS_CA_BUNDLE: /etc/pwned/s3-ca.pem` to `x-s3` in `compose.yaml`, and mount
+`./s3-ca.pem:/etc/pwned/s3-ca.pem:ro` in each service that uses `x-s3`.
 
 See [Ingestion details](../../docs/operations.md#ingestion-details),
 [S3 details](../../docs/operations.md#s3-details) and

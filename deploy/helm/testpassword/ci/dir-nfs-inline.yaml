@@ -1,0 +1,7 @@
+# NFS with no CSI driver and no cluster-scoped permissions.
+dir:
+  type: nfs
+  nfs:
+    server: nfs.example.lan
+    path: /export/testpassword
+    mode: inline

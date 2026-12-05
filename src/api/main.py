@@ -15,7 +15,18 @@ prefix file that can contain it.
 Endpoints:
     GET  /health
     GET  /lookup/{sha1|ntlm}/{hash}
+    GET  /range/{prefix5}[?mode=ntlm]   HIBP-compatible k-anonymity range
     POST /check   {"password": "...", "formats": ["sha1", "ntlm"]}
+
+Only formats whose data is on this server are served: ``/lookup`` and
+``/range`` answer 404 for a format that was never downloaded, and ``/check``
+refuses it with 400. Without ``formats``, ``/check`` uses every available
+format. ``/api/info`` lists them in ``available_formats``.
+
+``/range`` answers like api.pwnedpasswords.com/range: the client sends only
+the first 5 hex chars of the hash and compares the returned suffixes itself,
+so this service never sees the full hash. ``Add-Padding: true`` pads the
+response with zero-count suffixes, as HIBP does.
 
 ``/check`` hashes the plaintext server-side (SHA1 = SHA1(UTF-8), NTLM =
 MD4(UTF-16LE)) so the client only ever sends a hash or the plaintext to a
@@ -48,16 +59,17 @@ from collections import OrderedDict
 import hashlib
 import os
 import re
+import secrets
 import struct
 from functools import lru_cache
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from fastapi.exceptions import RequestValidationError
 from starlette.responses import JSONResponse
-from starlette.responses import FileResponse
+from starlette.responses import HTMLResponse, PlainTextResponse
 
 # ---------------------------------------------------------------------------
 # Config
@@ -73,8 +85,12 @@ CACHE_SIZE = int(os.environ.get("PWNED_CACHE_SIZE", "512"))
 if not 0 <= CACHE_SIZE <= 4096:
     raise RuntimeError("PWNED_CACHE_SIZE must be between 0 and 4096")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+__version__ = "1.3.0"
+# Shown bottom left of the web UI as "TestPassword v<version>".
+INDEX_HTML = (STATIC_DIR / "index.html").read_text(encoding="utf-8").replace("__APP_VERSION__", __version__)
 
 HEX_RE = re.compile(r"^[0-9A-Fa-f]+$")
+PREFIX_RE = re.compile(r"^[0-9A-Fa-f]{5}$")
 
 # --- S3 access logging: visible via `docker logs -f testpassword-api-1` ---
 _s3_log = logging.getLogger("pwned.s3")
@@ -87,7 +103,7 @@ _s3_log.propagate = False
 
 app = FastAPI(
     title="Pwned Password Lookup",
-    version="1.0",
+    version=__version__,
     description="Offline lookup of SHA1 / NTLM hashes against the HIBP pwned-password dataset.",
 )
 
@@ -357,14 +373,20 @@ def _format_states() -> dict[str, dict]:
     return states
 
 
-def lookup(fmt: str, hashval: str) -> dict:
-    if fmt not in FORMATS:
-        raise HTTPException(status_code=404, detail=f"unknown format {fmt!r}; use one of {sorted(FORMATS)}")
-    _, hash_len = FORMATS[fmt]
-    h = hashval.strip().upper()
-    if len(h) != hash_len or not HEX_RE.match(h):
-        raise HTTPException(status_code=400, detail=f"{fmt} hash must be exactly {hash_len} hex chars")
-    prefix, suffix = h[:5], h[5:]
+def available_formats() -> list[str]:
+    """Formats with data on this server (complete or still ingesting), in FORMATS order."""
+    try:
+        return [fmt for fmt in FORMATS if BACKEND.data_state(fmt)[0]]
+    except Exception:
+        raise HTTPException(status_code=503, detail="Dataset unavailable or invalid") from None
+
+
+def unavailable(fmt: str) -> HTTPException:
+    return HTTPException(status_code=404, detail=f"{fmt} data is not available on this server")
+
+
+def read_range(fmt: str, prefix: str) -> tuple[dict[str, int] | None, bool, bool]:
+    """One prefix's suffix->count mapping (None if absent), data_loaded, data_complete."""
     try:
         loaded, complete = BACKEND.data_state(fmt)
         mapping = BACKEND.load_prefix(fmt, prefix)
@@ -373,6 +395,21 @@ def lookup(fmt: str, hashval: str) -> dict:
         complete = complete and still_complete and mapping is not None
     except Exception:
         raise HTTPException(status_code=503, detail="Dataset unavailable or invalid") from None
+    if not loaded:
+        # A format that was never downloaded is refused, not reported as "not found".
+        raise unavailable(fmt)
+    return mapping, loaded, complete
+
+
+def lookup(fmt: str, hashval: str) -> dict:
+    if fmt not in FORMATS:
+        raise HTTPException(status_code=404, detail=f"unknown format {fmt!r}; use one of {sorted(FORMATS)}")
+    _, hash_len = FORMATS[fmt]
+    h = hashval.strip().upper()
+    if len(h) != hash_len or not HEX_RE.match(h):
+        raise HTTPException(status_code=400, detail=f"{fmt} hash must be exactly {hash_len} hex chars")
+    prefix, suffix = h[:5], h[5:]
+    mapping, loaded, complete = read_range(fmt, prefix)
     count = (mapping or {}).get(suffix, 0)
     return {
         "format": fmt,
@@ -390,7 +427,8 @@ def lookup(fmt: str, hashval: str) -> dict:
 
 class CheckRequest(BaseModel):
     password: str = Field(max_length=1024, strict=True)
-    formats: list[str] = Field(default=["sha1", "ntlm"], min_length=1, max_length=2)
+    # None = every format this server has data for.
+    formats: list[str] | None = Field(default=None, min_length=1, max_length=2)
 
     @field_validator("password")
     @classmethod
@@ -401,6 +439,8 @@ class CheckRequest(BaseModel):
     @field_validator("formats")
     @classmethod
     def valid_formats(cls, values):
+        if values is None:
+            return None
         normalized = [value.strip().lower() for value in values]
         if any(value not in FORMATS for value in normalized):
             raise ValueError("unsupported format")
@@ -414,22 +454,25 @@ class CheckRequest(BaseModel):
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
-@app.get("/")
-def index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+@app.get("/", response_class=HTMLResponse)
+def index() -> HTMLResponse:
+    return HTMLResponse(INDEX_HTML)
 
 
 @app.get("/api/info")
 def api_info() -> dict:
     return {
         "service": "pwned-password-lookup",
+        "version": __version__,
         "source": BACKEND.source,
         "data_dir": BACKEND.describe(),
         "formats": _format_states(),
+        "available_formats": [f for f, s in _format_states().items() if s["data_loaded"]],
         "endpoints": {
             "health": "GET /health",
             "lookup": "GET /lookup/{sha1|ntlm}/{hash}",
-            "check": 'POST /check {"password": "...", "formats": ["sha1","ntlm"]}',
+            "range": "GET /range/{prefix5}[?mode=ntlm] (HIBP-compatible)",
+            "check": 'POST /check {"password": "...", "formats": [...]} (formats optional: default = available)',
         },
     }
 
@@ -444,17 +487,50 @@ def lookup_endpoint(fmt: str, hash: str) -> dict:
     return lookup(fmt, hash)
 
 
+@app.get("/range/{prefix}", response_class=PlainTextResponse)
+def range_endpoint(prefix: str, mode: str = "sha1", add_padding: str | None = Header(None)) -> PlainTextResponse:
+    """HIBP-compatible range: "<SUFFIX>:<COUNT>" lines (CRLF), suffixes upper case.
+
+    A missing range, or a dataset still being ingested, still answers 200 like
+    HIBP would; X-Pwned-Data-Complete: false says a miss is not conclusive.
+    """
+    fmt = mode.strip().lower()
+    if fmt not in FORMATS:
+        raise HTTPException(status_code=400, detail=f"unknown mode {mode!r}; use one of {sorted(FORMATS)}")
+    if not PREFIX_RE.match(prefix):
+        raise HTTPException(status_code=400, detail="The hash prefix was not in a valid format")
+    mapping, loaded, complete = read_range(fmt, prefix.upper())
+    lines = [f"{suffix}:{count}" for suffix, count in sorted((mapping or {}).items())]
+    if (add_padding or "").strip().lower() == "true":
+        # Like HIBP: 800-1000 records in all, padding with count 0.
+        suffix_len = FORMATS[fmt][1] - 5
+        known = set(mapping or {})
+        target = 800 + secrets.randbelow(201)
+        while len(lines) < target:
+            fake = secrets.token_hex(suffix_len).upper()[:suffix_len]
+            if fake not in known:
+                known.add(fake)
+                lines.append(f"{fake}:0")
+        lines.sort()
+    return PlainTextResponse("\r\n".join(lines), headers={
+        "X-Pwned-Data-Loaded": str(loaded).lower(),
+        "X-Pwned-Data-Complete": str(complete).lower(),
+    })
+
+
 @app.post("/check")
 def check(req: CheckRequest) -> dict:
-    fmts: list[str] = []
-    for f in req.formats:
-        f = f.strip().lower()
-        if f not in FORMATS:
-            raise HTTPException(status_code=400, detail=f"unknown format {f!r}; use one of {sorted(FORMATS)}")
-        if f not in fmts:
-            fmts.append(f)
-    if not fmts:
-        raise HTTPException(status_code=400, detail="formats must not be empty")
+    available = available_formats()
+    if req.formats is None:
+        fmts = available
+        if not fmts:
+            raise HTTPException(status_code=503, detail="No breach data is loaded on this server yet")
+    else:
+        fmts = req.formats
+        missing = [f for f in fmts if f not in available]
+        if missing:
+            raise HTTPException(status_code=400, detail=f"{', '.join(missing)} data is not available on this server; "
+                                f"available: {', '.join(available) or 'none'}")
     results = {}
     for f in fmts:
         h = hash_password(req.password, f)

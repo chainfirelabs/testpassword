@@ -5,30 +5,26 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>TestPassword</title>
   <link rel="icon" type="image/png" href="/static/logo-banner.png">
+  <link rel="apple-touch-icon" href="/static/logo-banner.png">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <header class="topbar">
-    <img src="/static/logo-banner.png" alt="TestPassword logo" class="logo">
-    <h1 class="title">TestPassword</h1>
-  </header>
-
-  <main class="container">
-    <section class="card">
-      <div class="card-head">
-        <h2 class="card-title">HIBP Offline Database</h2>
-        <p class="card-subtitle">Check if your password has appeared in known data breaches</p>
-      </div>
+  <main class="page">
+    <section class="card" aria-labelledby="title">
+      <img src="/static/logo-banner.png" alt="TestPassword" class="card-logo">
+      <h1 id="title">Welcome to TestPassword</h1>
+      <p class="attribution"><span class="attribution-prefix">Made by </span><span class="attribution-brand">ChainFire Labs</span></p>
+      <p class="intro">Check a password or hash against Have I Been Pwned breach data, fully offline.</p>
 
       <form id="check-form" autocomplete="off">
-        <label for="mode">Input type</label>
+        <label for="mode" class="visually-hidden">Input type</label>
         <select id="mode" name="mode">
           <option value="plaintext" selected>Plaintext password</option>
           <option value="sha1">SHA1 hash</option>
           <option value="ntlm">NTLM hash</option>
         </select>
 
-        <label for="value" id="value-label">Password</label>
+        <label for="value" id="value-label" class="visually-hidden">Password</label>
         <input
           type="password"
           id="value"
@@ -38,17 +34,16 @@
           spellcheck="false"
           required
         >
-        <button type="submit" id="check-btn">Check</button>
+        <button type="submit" id="check-btn" class="primary-btn">Check</button>
       </form>
 
-      <div id="status" class="status" hidden></div>
-      <div id="results" class="results" hidden></div>
+      <div id="status" class="status" role="alert" hidden></div>
+      <div id="results" class="results" aria-live="polite" hidden></div>
     </section>
   </main>
 
-  <footer class="footer">
-    <a href="https://chainfirelabs.com" target="_blank" rel="noopener noreferrer">© ChainFire Labs</a>
-  </footer>
+  <span id="app-version">TestPassword v__APP_VERSION__</span>
+  <a id="company-link" href="https://chainfirelabs.com" target="_blank" rel="noopener noreferrer">&copy; ChainFire Labs</a>
 
   <script src="/static/app.js"></script>
 </body>

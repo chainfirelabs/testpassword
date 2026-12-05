@@ -1,0 +1,53 @@
+{{- $full := include "testpassword.fullname" . -}}
+TestPassword {{ .Chart.AppVersion }} is installed as "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+Web UI and API:
+{{- if .Values.ingress.enabled }}
+{{- range .Values.ingress.hosts }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ .host }}/
+{{- end }}
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $full }} 8080:{{ .Values.service.port }}
+  then open http://localhost:8080/
+{{- end }}
+
+Data backend: {{ .Values.backend }}
+{{- if eq .Values.backend "dir" }}
+{{- if eq .Values.dir.type "nfs" }} (NFS {{ .Values.dir.nfs.server }}:{{ .Values.dir.nfs.path }}, {{ .Values.dir.nfs.mode }})
+{{- else if eq .Values.dir.type "existingClaim" }} (PVC {{ .Values.dir.existingClaim }})
+{{- else }} (PVC {{ include "testpassword.dataClaimName" . }}{{ with .Values.dir.pvc.storageClass }}, StorageClass {{ . }}{{ end }})
+{{- end }}
+{{- else }} (s3 bucket {{ .Values.s3.bucket }} at {{ .Values.s3.endpoint }})
+{{- end }}
+
+Load the breach data (takes hours; lookups work meanwhile, but "not found"
+only counts once a format's ingest has finished):
+{{- if and .Values.ingest.runOnInstall .Release.IsInstall }}
+  Already started: kubectl -n {{ .Release.Namespace }} logs -f job/{{ $full }}-ingest-install-r{{ .Release.Revision }}
+{{- end }}
+  job=ingest-$(date +%s)
+  kubectl -n {{ .Release.Namespace }} create job --from=cronjob/{{ $full }}-ingest "$job"
+  kubectl -n {{ .Release.Namespace }} logs -f "job/$job"
+{{- if .Values.ingest.schedule }}
+
+Scheduled refresh: "{{ .Values.ingest.schedule }}"{{ with .Values.ingest.timeZone }} ({{ . }}){{ end }}.
+{{- else }}
+
+No refresh schedule: set ingest.schedule to refresh automatically.
+{{- end }}
+{{- if eq .Values.backend "dir" }}
+
+Note: in the dir backend a refresh rewrites files in place. Until it finishes,
+a miss means "not found yet", not "not breached".
+{{- else }}
+
+Note: every refresh publishes a new ~137 GiB generation to the bucket and
+never deletes old ones; add a lifecycle rule for the generations/ prefix.
+{{- end }}
+{{- $rwo := and (include "testpassword.ownsDataClaim" .) (not (has "ReadWriteMany" .Values.dir.pvc.accessModes)) }}
+{{- if $rwo }}
+
+WARNING: dir.pvc.accessModes does not include ReadWriteMany.
+On block storage, every API pod and the ingest job must run on one node;
+set nodeSelector/affinity, or use ReadWriteMany. NFS is unaffected.
+{{- end }}

@@ -1,0 +1,6 @@
+# ReadWriteOnce: renders, and NOTES.txt warns about block storage.
+api:
+  replicas: 1
+dir:
+  pvc:
+    accessModes: [ReadWriteOnce]

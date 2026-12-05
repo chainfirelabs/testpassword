@@ -1,0 +1,67 @@
+{{- /*
+Render-time checks: a wrong combination fails `helm install` with a clear
+message instead of failing at runtime. Renders nothing. values.schema.json
+covers types and enums; this covers what depends on other values.
+*/ -}}
+{{- $v := .Values -}}
+{{- $p := "testpassword:" -}}
+
+{{- if eq $v.backend "dir" -}}
+  {{- if eq $v.dir.type "nfs" -}}
+    {{- if or (not $v.dir.nfs.server) (not $v.dir.nfs.path) -}}
+      {{- fail (printf "%s dir.type=nfs needs dir.nfs.server and dir.nfs.path" $p) -}}
+    {{- end -}}
+    {{- if not (hasPrefix "/" $v.dir.nfs.path) -}}
+      {{- fail (printf "%s dir.nfs.path must be an absolute export path, e.g. /export/testpassword" $p) -}}
+    {{- end -}}
+    {{- if and (eq $v.dir.nfs.mode "inline") $v.dir.nfs.mountOptions -}}
+      {{- fail (printf "%s dir.nfs.mountOptions cannot be used with dir.nfs.mode=inline: Kubernetes inline NFS volumes take no mount options. Use dir.nfs.mode=pv, or dir.type=pvc with an NFS StorageClass" $p) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if and (eq $v.dir.type "existingClaim") (not $v.dir.existingClaim) -}}
+    {{- fail (printf "%s dir.type=existingClaim needs dir.existingClaim (the PVC name)" $p) -}}
+  {{- end -}}
+{{- end -}}
+
+{{- if eq $v.backend "s3" -}}
+  {{- if or (not $v.s3.endpoint) (not $v.s3.bucket) -}}
+    {{- fail (printf "%s backend=s3 needs s3.endpoint and s3.bucket" $p) -}}
+  {{- end -}}
+  {{- $endpoint := lower $v.s3.endpoint -}}
+  {{- if not (or (hasPrefix "https://" $endpoint) (hasPrefix "http://" $endpoint)) -}}
+    {{- fail (printf "%s s3.endpoint must be a URL starting with https://" $p) -}}
+  {{- end -}}
+  {{- if and (hasPrefix "http://" $endpoint) (not $v.s3.allowInsecureEndpoint) -}}
+    {{- fail (printf "%s s3.endpoint uses http://, which sends keys and data unencrypted. Use https://, or set s3.allowInsecureEndpoint=true for an in-cluster endpoint" $p) -}}
+  {{- end -}}
+  {{- range $scope := list "s3" "s3.ingest" -}}
+    {{- $c := ternary $v.s3 $v.s3.ingest (eq $scope "s3") -}}
+    {{- if and $c.existingSecret (or $c.accessKey $c.secretKey) -}}
+      {{- fail (printf "%s set either %s.existingSecret or %s.accessKey/secretKey, not both" $p $scope $scope) -}}
+    {{- end -}}
+    {{- if ne (empty $c.accessKey) (empty $c.secretKey) -}}
+      {{- fail (printf "%s %s.accessKey and %s.secretKey must be set together" $p $scope $scope) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if not (or $v.s3.existingSecret $v.s3.accessKey) -}}
+    {{- fail (printf "%s backend=s3 needs credentials: s3.existingSecret, or s3.accessKey and s3.secretKey" $p) -}}
+  {{- end -}}
+  {{- if and (eq $v.ingest.staging.type "existingClaim") (not $v.ingest.staging.existingClaim) -}}
+    {{- fail (printf "%s ingest.staging.type=existingClaim needs ingest.staging.existingClaim" $p) -}}
+  {{- end -}}
+{{- end -}}
+
+{{- with $v.ingest.proxy -}}
+  {{- if and .url .existingSecret -}}
+    {{- fail (printf "%s set either ingest.proxy.url or ingest.proxy.existingSecret, not both" $p) -}}
+  {{- end -}}
+  {{- if and .url (not (or (hasPrefix "http://" (lower .url)) (hasPrefix "https://" (lower .url)))) -}}
+    {{- fail (printf "%s ingest.proxy.url must be a URL such as http://squid.example.lan:3128" $p) -}}
+  {{- end -}}
+{{- end -}}
+
+{{- range $f := $v.ingest.formats -}}
+  {{- if not (has $f (list "sha1" "ntlm")) -}}
+    {{- fail (printf "%s ingest.formats may only contain sha1 and ntlm, got %q" $p $f) -}}
+  {{- end -}}
+{{- end -}}

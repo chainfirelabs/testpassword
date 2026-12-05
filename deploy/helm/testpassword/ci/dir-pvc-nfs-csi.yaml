@@ -1,0 +1,5 @@
+# NFS through csi-driver-nfs: an ordinary PVC from its StorageClass.
+dir:
+  type: pvc
+  pvc:
+    storageClass: nfs-csi

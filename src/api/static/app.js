@@ -1,9 +1,12 @@
 // TestPassword web client.
 //
 // Mirrors the Go CLI's three modes:
-//   plaintext -> POST /check {"password", "formats": ["sha1","ntlm"]}  (server hashes both)
+//   plaintext -> POST /check {"password", "formats": [available]}  (server hashes them)
 //   sha1      -> GET  /lookup/sha1/<40-hex>
 //   ntlm      -> GET  /lookup/ntlm/<32-hex>
+//
+// Only formats the server has data for are offered: /api/info lists them in
+// available_formats, and the server refuses the others anyway.
 
 const form = document.getElementById("check-form");
 const modeSel = document.getElementById("mode");
@@ -14,6 +17,7 @@ const statusEl = document.getElementById("status");
 const resultsEl = document.getElementById("results");
 
 const FORMATS = ["sha1", "ntlm"];
+let available = null; // formats with data on the server, once /api/info answers
 
 const MODES = {
   plaintext: {
@@ -43,6 +47,33 @@ const MODES = {
 modeSel.addEventListener("change", applyMode);
 form.addEventListener("submit", onCheck);
 applyMode();
+loadFormats().catch((err) => showError(err.message || String(err)));
+
+async function loadFormats() {
+  const resp = await fetch("/api/info", { signal: AbortSignal.timeout(15000) });
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok || !Array.isArray(data?.available_formats)) {
+    throw new Error("Could not read which breach data the server has. Reload to try again.");
+  }
+  setAvailable(data.available_formats);
+}
+
+function setAvailable(formats) {
+  available = FORMATS.filter((f) => formats.includes(f));
+  // Hash modes for formats without data are removed, not just disabled.
+  for (const option of Array.from(modeSel.options || [])) {
+    if (option.value !== "plaintext" && !available.includes(option.value)) option.remove();
+  }
+  if (modeSel.value !== "plaintext" && !available.includes(modeSel.value)) {
+    modeSel.value = "plaintext";
+    applyMode();
+  }
+  const none = available.length === 0;
+  btn.disabled = none;
+  valueInput.disabled = none;
+  modeSel.disabled = none;
+  if (none) showError("No breach data is loaded on this server yet. Checks are available once ingest has run.");
+}
 
 function applyMode() {
   const cfg = MODES[modeSel.value];
@@ -65,6 +96,15 @@ async function onCheck(e) {
   // Plaintext is used verbatim (spaces are significant); hashes are trimmed.
   const value = mode === "plaintext" ? valueInput.value : valueInput.value.trim();
   if (!value && mode !== "plaintext") return;
+  if (available === null) {
+    try {
+      await loadFormats();
+    } catch (err) {
+      showError(err.message || String(err));
+      return;
+    }
+  }
+  if (available.length === 0 || (mode !== "plaintext" && !available.includes(mode))) return;
 
   setBusy(true);
   clearOutput();
@@ -72,7 +112,7 @@ async function onCheck(e) {
     const results = mode === "plaintext"
       ? await checkPlaintext(value)
       : await lookupHash(mode, cfg, value);
-    renderResults(results, mode === "plaintext" ? FORMATS : [mode]);
+    renderResults(results, mode === "plaintext" ? available : [mode]);
   } catch (err) {
     showError(err.message || String(err));
   } finally {
@@ -85,7 +125,7 @@ async function checkPlaintext(password) {
   const resp = await fetch("/check", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ password, formats: FORMATS }),
+    body: JSON.stringify({ password, formats: available }),
     signal: AbortSignal.timeout(15000),
   });
   const data = await resp.json().catch(() => null);
@@ -108,6 +148,7 @@ async function lookupHash(mode, cfg, raw) {
 function setBusy(busy) {
   btn.disabled = busy;
   modeSel.disabled = busy;
+  valueInput.disabled = busy;
   btn.textContent = busy ? "Checking…" : "Check";
 }
 

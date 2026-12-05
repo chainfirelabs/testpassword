@@ -6,7 +6,7 @@ import tempfile
 import uuid
 
 name = 'pwned-http-' + uuid.uuid4().hex[:12]
-proxy_image = 'traefik:v3.7@sha256:5203c3f39ca70de6790d964624e042463ffbd57715bc82be155cf224c0dd5144'
+proxy_image = 'traefik:v3.8.0'
 # Same reference compose resolves; `ci/build.sh` builds it locally.
 registry = os.environ.get('PWNED_REGISTRY', 'ghcr.io')
 namespace = os.environ.get('PWNED_IMAGE_NAMESPACE', 'chainfirelabs/testpassword')
@@ -25,14 +25,15 @@ for attempt in range(30):
         break
     except (OSError, urllib.error.URLError): time.sleep(.5)
 else: raise AssertionError('proxy never ready')
-for password, expected in [('', 200), ('a'*1025, 422), ('a'*17000, 413)]:
+for password, expected in [('', 503), ('a'*1025, 422), ('a'*17000, 413)]:
     request = urllib.request.Request('https://proxy:8443/check',
         data=json.dumps({'password':password}).encode(), headers={'Content-Type':'application/json'})
     try: response = urllib.request.urlopen(request, context=context)
     except urllib.error.HTTPError as exc: response = exc
     assert response.status == expected, response.status
-    if expected == 200:
-        assert not json.load(response)['results']['sha1']['data_complete']
+    if expected == 503:
+        # No data loaded: refused, never reported as "not pwned".
+        assert 'No breach data' in json.load(response)['detail']
     elif expected == 422:
         assert json.load(response) == {'detail':'Invalid request'}
 response = urllib.request.urlopen('https://proxy:8443/', context=context)
@@ -70,7 +71,7 @@ with tempfile.TemporaryDirectory() as temp:
                '--entrypoints.websecure.address=:8443', '--entrypoints.web.http.redirections.entrypoint.to=:443',
                '--entrypoints.web.http.redirections.entrypoint.scheme=https')
         result = docker('run', '--rm', '-i', '--network', name, '--read-only',
-                        '-v', f'{certs}:/certs:ro', 'pwned-api', '-', input=script)
+                        '-v', f'{certs}:/certs:ro', api_image, '-', input=script)
         print(result.stdout)
     except subprocess.CalledProcessError as exc:
         print(exc.stdout, exc.stderr)

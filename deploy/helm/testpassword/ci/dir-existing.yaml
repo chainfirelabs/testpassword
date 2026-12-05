@@ -1,0 +1,4 @@
+# A PVC made outside the chart, e.g. bound to an admin's static NFS PV.
+dir:
+  type: existingClaim
+  existingClaim: pwned-data

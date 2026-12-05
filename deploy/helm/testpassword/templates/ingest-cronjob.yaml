@@ -1,0 +1,27 @@
+{{- /*
+Always rendered, so manual runs always work:
+  kubectl create job --from=cronjob/<name> <job-name>
+Without ingest.schedule it is suspended and never fires by itself.
+*/ -}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "testpassword.fullname" . }}-ingest
+  labels:
+    {{- include "testpassword.componentLabels" (dict "root" . "component" "ingest") | nindent 4 }}
+spec:
+  schedule: {{ .Values.ingest.schedule | default "@monthly" | quote }}
+  suspend: {{ not .Values.ingest.schedule }}
+  {{- with .Values.ingest.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "testpassword.componentLabels" (dict "root" . "component" "ingest") | nindent 8 }}
+    spec:
+      {{- include "testpassword.ingestJobSpec" . | nindent 6 }}

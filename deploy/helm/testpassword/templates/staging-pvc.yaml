@@ -1,0 +1,23 @@
+{{- /* backend=s3: where ingest downloads and validates before uploading. */ -}}
+{{- if and (eq .Values.backend "s3") (eq .Values.ingest.staging.type "pvc") }}
+{{- $pvc := .Values.ingest.staging.pvc }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "testpassword.fullname" . }}-staging
+  labels:
+    {{- include "testpassword.componentLabels" (dict "root" . "component" "ingest") | nindent 4 }}
+  {{- if $pvc.keep }}
+  annotations:
+    helm.sh/resource-policy: keep
+  {{- end }}
+spec:
+  accessModes:
+    {{- toYaml $pvc.accessModes | nindent 4 }}
+  resources:
+    requests:
+      storage: {{ $pvc.size }}
+  {{- with $pvc.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+{{- end }}

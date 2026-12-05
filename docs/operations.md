@@ -78,14 +78,13 @@ Configure in the deployment folder's `.env`. Use HTTPS for remote endpoints.
 
 | Variable | Notes |
 | --- | --- |
-| `PWNED_S3_BUCKET` | Defaults to `pwned`. Bundled SeaweedFS creates it; with `external-s3`, create it yourself. |
-| `PWNED_S3_ENDPOINT` | `split/api-host` and `external-s3` only; AWS uses its default when unset. |
-| `PWNED_S3_ACCESS_KEY` / `PWNED_S3_SECRET_KEY` | Set **both**. `external-s3` may leave both unset to use the AWS credential chain (e.g. a container role). |
-| `PWNED_S3_REGION` | `external-s3` only. Defaults to `us-east-1`. |
+| `PWNED_S3_BUCKET` | Required. Create the bucket yourself. |
+| `PWNED_S3_ENDPOINT` | The store's HTTPS URL; leave unset for AWS. |
+| `PWNED_S3_ACCESS_KEY` / `PWNED_S3_SECRET_KEY` | Set **both**, or leave both unset to use the AWS credential chain (e.g. a container role). |
+| `PWNED_S3_REGION` | Defaults to `us-east-1`. |
 
 Where the store supports it, grant the API read/list and use separate uploader
-credentials with write access. Bundled SeaweedFS has a single identity, so it
-cannot. The old `s3/rclone.conf` is unused.
+credentials with write access.
 
 Uploads wait for an accessible bucket, re-validate each range, and write into
 `generations/<uuid>/<format-directory>/`. Only after every range succeeds is
@@ -100,6 +99,28 @@ jobs, find the generations referenced by both completion markers, and delete onl
 unreferenced generations older than your retention window (at least a minute).
 Failed uploads can leave unreferenced generations behind.
 
+## Kubernetes (Helm)
+
+The [Helm chart](../deploy/helm/testpassword/README.md) runs the same images and
+jobs. `ingest` is a CronJob, suspended unless `ingest.schedule` is set:
+
+| Compose | Kubernetes |
+| --- | --- |
+| `docker compose run -d ingest` | `kubectl create job --from=cronjob/<release>-ingest <name>` |
+| `docker logs -f "$id"` | `kubectl logs -f job/<name>` |
+| `docker compose ps -a` | `kubectl get jobs` |
+
+The chart downloads SHA1 only unless `ingest.formats` lists `ntlm` too.
+
+The trade-off between backends is the same as with compose:
+
+- **`dir` (PVC or NFS):** a refresh rewrites files in place. Until it
+  finishes, misses are inconclusive.
+- **`s3`:** publishes a new generation atomically, but old generations pile up
+  in the bucket.
+
+The chart README covers storage choices, NFS permissions and access modes.
+
 ## API limits and security
 
 The proxy reads routing from files and has no Docker socket access. The direct
@@ -108,7 +129,13 @@ HTTP API stays loopback-only. Private keys and `.env` are gitignored.
 Requests are capped at 16 KiB, passwords at 1,024 Unicode code points, formats at
 two entries. The API bounds simultaneous requests and body-read time, redacts
 validation failures, disables URL access logs (hashes are sensitive), and returns
-`Cache-Control: no-store`. `/health` is a cheap liveness check; `/api/info`
+`Cache-Control: no-store`. `GET /range/{prefix5}` (add `?mode=ntlm` for NTLM)
+answers like the HIBP k-anonymity range API, including `Add-Padding: true`, so a
+client sends only the first 5 hex chars of a hash and matches the suffix itself;
+`X-Pwned-Data-Complete: false` marks a miss as inconclusive. Only formats with
+data on the server are served: the others get 404 from `/lookup` and `/range`
+and 400 from `/check`, whose `formats` defaults to every available format. The
+web UI hides them; `/api/info` lists `available_formats`. `/health` is a cheap liveness check; `/api/info`
 reports dataset availability. No match means only that the password was absent
 from the available breach dataset — not that it is a strong password.
 

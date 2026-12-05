@@ -1,0 +1,32 @@
+{{- /* dir.type=nfs + mode=pv: a static NFS PV, so mount options work without a CSI driver. */ -}}
+{{- if and (eq .Values.backend "dir") (eq .Values.dir.type "nfs") (eq .Values.dir.nfs.mode "pv") }}
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ include "testpassword.nfsPvName" . }}
+  labels:
+    {{- include "testpassword.componentLabels" (dict "root" . "component" "data") | nindent 4 }}
+  {{- if .Values.dir.pvc.keep }}
+  annotations:
+    helm.sh/resource-policy: keep
+  {{- end }}
+spec:
+  # NFS does not enforce capacity; it only has to satisfy the claim.
+  capacity:
+    storage: {{ .Values.dir.pvc.size }}
+  accessModes:
+    {{- toYaml .Values.dir.pvc.accessModes | nindent 4 }}
+  # Deleting the PV never deletes data on the export.
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: {{ .Release.Namespace }}
+    name: {{ include "testpassword.dataClaimName" . }}
+  {{- with .Values.dir.nfs.mountOptions }}
+  mountOptions:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  nfs:
+    server: {{ .Values.dir.nfs.server | quote }}
+    path: {{ .Values.dir.nfs.path | quote }}
+{{- end }}

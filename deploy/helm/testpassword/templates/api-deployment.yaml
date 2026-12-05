@@ -1,0 +1,95 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "testpassword.fullname" . }}-api
+  labels:
+    {{- include "testpassword.componentLabels" (dict "root" . "component" "api") | nindent 4 }}
+spec:
+  replicas: {{ .Values.api.replicas }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "testpassword.componentSelector" (dict "root" . "component" "api") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "testpassword.componentLabels" (dict "root" . "component" "api") | nindent 8 }}
+      {{- $annotations := deepCopy .Values.api.podAnnotations }}
+      {{- if and (eq .Values.backend "s3") (not .Values.s3.existingSecret) }}
+      {{- /* Restart the API when the chart-managed keys change. */}}
+      {{- $_ := set $annotations "checksum/s3-secret" (include (print $.Template.BasePath "/secret.yaml") . | sha256sum) }}
+      {{- end }}
+      {{- with $annotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.api.podSecurityContext | nindent 8 }}
+      containers:
+        - name: api
+          image: {{ include "testpassword.apiImage" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            - name: PWNED_SOURCE
+              value: {{ .Values.backend | quote }}
+            - name: PWNED_DATA_DIR
+              value: /data
+            - name: PWNED_API_HOST
+              value: 0.0.0.0
+            - name: PWNED_API_PORT
+              value: "8000"
+            - name: PWNED_CACHE_SIZE
+              value: {{ .Values.api.cacheSize | quote }}
+            {{- if eq .Values.backend "s3" }}
+            {{- include "testpassword.s3Env" (dict "root" . "secret" (include "testpassword.s3SecretName" .)) | nindent 12 }}
+            {{- end }}
+          # /health does not depend on the data being complete, so pods are
+          # ready while ingest runs; lookups report completeness themselves.
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 6
+            failureThreshold: 3
+          securityContext:
+            {{- toYaml .Values.api.containerSecurityContext | nindent 12 }}
+          {{- with .Values.api.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if eq .Values.backend "dir" }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+              readOnly: true
+          {{- end }}
+      {{- if eq .Values.backend "dir" }}
+      volumes:
+        {{- include "testpassword.dataVolume" . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.api.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.api.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.api.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

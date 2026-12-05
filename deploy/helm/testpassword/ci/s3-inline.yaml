@@ -1,0 +1,14 @@
+# External S3 with keys given inline (chart-managed Secret).
+backend: s3
+s3:
+  endpoint: https://s3.example.com
+  bucket: pwned
+  accessKey: AKIAEXAMPLE
+  secretKey: example-secret
+ingest:
+  formats: [sha1, ntlm]
+ingress:
+  className: nginx
+  tls:
+    - secretName: testpassword-tls
+      hosts: [testpassword.example.com]

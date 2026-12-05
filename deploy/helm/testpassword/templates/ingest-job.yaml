@@ -1,0 +1,19 @@
+{{- /*
+ingest.runOnInstall: a one-off ingest started by the first install only.
+Not a Helm hook: hooks block `helm install` until they finish, and ingest
+takes hours. The keep policy stops a later upgrade (which no longer renders
+it) from deleting a run in progress; the TTL removes it once it has ended.
+*/ -}}
+{{- if and .Values.ingest.runOnInstall .Release.IsInstall }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "testpassword.fullname" . }}-ingest-install-r{{ .Release.Revision }}
+  labels:
+    {{- include "testpassword.componentLabels" (dict "root" . "component" "ingest") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  ttlSecondsAfterFinished: {{ .Values.ingest.ttlSecondsAfterFinished }}
+  {{- include "testpassword.ingestJobSpec" . | nindent 2 }}
+{{- end }}

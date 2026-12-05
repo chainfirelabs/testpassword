@@ -98,6 +98,92 @@ class API(unittest.TestCase):
     def test_sensitive_headers(self):
         self.assertEqual(self.lookup().headers['cache-control'], 'no-store')
 
+    def test_index_shows_version_and_credit(self):
+        r = self.client.get('/')
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.headers['content-type'].startswith('text/html'))
+        self.assertIn(f'<span id="app-version">TestPassword v{main.__version__}</span>', r.text)
+        self.assertIn('>&copy; ChainFire Labs</a>', r.text)
+        self.assertIn('Welcome to TestPassword', r.text)
+        self.assertNotIn('__APP_VERSION__', r.text)
+        self.assertIn("default-src 'self'", r.headers['content-security-policy'])
+        self.assertEqual(self.client.get('/api/info').json()['version'], main.__version__)
+
+    def test_range_matches_hibp_format(self):
+        (self.directory / 'AAAAA.txt').write_text('C'*35 + ':7\n' + 'B'*35 + ':42\n')
+        self.marker()
+        r = self.client.get('/range/aaaaa')
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.headers['content-type'].startswith('text/plain'))
+        self.assertEqual(r.text, 'B'*35 + ':42\r\n' + 'C'*35 + ':7')
+        self.assertEqual(r.headers['x-pwned-data-complete'], 'true')
+        self.assertEqual(r.headers['cache-control'], 'no-store')
+        # A client finds its own hash by comparing suffixes locally.
+        counts = dict(line.split(':') for line in r.text.splitlines())
+        self.assertEqual(counts['B'*35], '42')
+
+    def test_range_padding_hides_the_real_size(self):
+        (self.directory / 'AAAAA.txt').write_text('B'*35 + ':42\n')
+        self.marker()
+        lines = self.client.get('/range/AAAAA', headers={'Add-Padding': 'true'}).text.split('\r\n')
+        self.assertTrue(800 <= len(lines) <= 1000, len(lines))
+        self.assertEqual(lines, sorted(lines))
+        records = dict(line.split(':') for line in lines)
+        self.assertEqual(len(records), len(lines))
+        self.assertEqual(records['B'*35], '42')
+        self.assertEqual(sum(1 for c in records.values() if c != '0'), 1)
+        self.assertTrue(all(len(s) == 35 for s in records))
+
+    def test_range_missing_or_invalid(self):
+        self.marker()
+        r = self.client.get('/range/AAAAA')
+        self.assertEqual((r.status_code, r.text, r.headers['x-pwned-data-complete']), (200, '', 'false'))
+        for path in ['/range/AAAA', '/range/AAAAAA', '/range/GGGGG', '/range/AAAAA?mode=md5']:
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(path).status_code, 400)
+        (self.directory / 'AAAAA.txt').write_text('garbage')
+        self.assertEqual(self.client.get('/range/AAAAA').status_code, 503)
+
+    def test_range_ntlm_mode(self):
+        ntlm = self.root / 'pwnedpasswords_ntlm'
+        ntlm.mkdir()
+        (ntlm / '8846F.txt').write_text('7EAEE8FB117AD06BDD830B7586C:9\n')
+        r = self.client.get('/range/8846f?mode=ntlm')
+        self.assertEqual(r.text, '7EAEE8FB117AD06BDD830B7586C:9')
+        self.assertEqual(r.headers['x-pwned-data-complete'], 'false')
+
+    def test_only_formats_with_data_are_served(self):
+        # setUp has SHA1 data only.
+        self.assertEqual(self.client.get('/api/info').json()['available_formats'], ['sha1'])
+        r = self.client.post('/check', json={'password': 'password'})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(list(r.json()['results']), ['sha1'])
+        for request in [lambda: self.client.post('/check', json={'password': 'x', 'formats': ['sha1', 'ntlm']}),
+                        lambda: self.client.post('/check', json={'password': 'x', 'formats': ['ntlm']})]:
+            r = request()
+            self.assertEqual(r.status_code, 400)
+            self.assertIn('ntlm data is not available', r.json()['detail'])
+        for path in ['/lookup/ntlm/' + 'A'*32, '/range/AAAAA?mode=ntlm']:
+            with self.subTest(path=path):
+                r = self.client.get(path)
+                self.assertEqual(r.status_code, 404)
+                self.assertIn('ntlm data is not available', r.text)
+        # Once NTLM data appears, it is offered and served without a restart.
+        (self.root / 'pwnedpasswords_ntlm').mkdir()
+        self.assertEqual(self.client.get('/api/info').json()['available_formats'], ['sha1', 'ntlm'])
+        self.assertEqual(list(self.client.post('/check', json={'password': 'x'}).json()['results']), ['sha1', 'ntlm'])
+        self.assertEqual(self.client.get('/lookup/ntlm/' + 'A'*32).status_code, 200)
+
+    def test_no_data_at_all(self):
+        self.directory.joinpath('sha1.index').unlink()
+        self.directory.rmdir()
+        self.assertEqual(self.client.get('/api/info').json()['available_formats'], [])
+        r = self.client.post('/check', json={'password': 'x'})
+        self.assertEqual(r.status_code, 503)
+        self.assertIn('No breach data', r.json()['detail'])
+        self.assertEqual(self.lookup().status_code, 404)
+        self.assertEqual(self.client.get('/range/AAAAA').status_code, 404)
+
     def test_default_path(self):
         self.assertEqual(main.DEFAULT_DATA_DIR, Path(__file__).resolve().parents[1] / 'data')
 

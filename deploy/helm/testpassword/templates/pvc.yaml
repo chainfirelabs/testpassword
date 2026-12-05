@@ -1,0 +1,30 @@
+{{- /* The data PVC: dir.type=pvc (from a StorageClass) or dir.type=nfs + mode=pv (bound to nfs-pv.yaml's PV). */ -}}
+{{- if include "testpassword.ownsDataClaim" . }}
+{{- $pvc := .Values.dir.pvc }}
+{{- $static := eq .Values.dir.type "nfs" }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "testpassword.dataClaimName" . }}
+  labels:
+    {{- include "testpassword.componentLabels" (dict "root" . "component" "data") | nindent 4 }}
+  {{- $annotations := merge (dict) $pvc.annotations }}
+  {{- if $pvc.keep }}{{- $_ := set $annotations "helm.sh/resource-policy" "keep" }}{{- end }}
+  {{- with $annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  accessModes:
+    {{- toYaml $pvc.accessModes | nindent 4 }}
+  resources:
+    requests:
+      storage: {{ $pvc.size }}
+  {{- if $static }}
+  # Bind only to this release's PV, never to a dynamically provisioned volume.
+  storageClassName: ""
+  volumeName: {{ include "testpassword.nfsPvName" . }}
+  {{- else if $pvc.storageClass }}
+  storageClassName: {{ $pvc.storageClass | quote }}
+  {{- end }}
+{{- end }}
