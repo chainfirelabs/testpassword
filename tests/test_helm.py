@@ -251,6 +251,8 @@ class Chart(unittest.TestCase):
         version = self.app_version()
         main = (ROOT / 'src/api/main.py').read_text()
         self.assertIn(f'__version__ = "{version}"', main, 'Chart appVersion must match __version__')
+        chart = yaml.safe_load((CHART / 'Chart.yaml').read_text())
+        self.assertEqual(str(chart['version']), version, 'Chart version must equal appVersion')
         images = {c['image'] for c in render().api()['containers'] + render().ingest()['containers']}
         self.assertEqual({i.rsplit(':', 1)[1] for i in images}, {f'v{version}'})
         overridden = render(None, 'image.tag=sha-abc', 'image.registry=registry.example.com', 'image.namespace=team/tp')

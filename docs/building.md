@@ -58,14 +58,15 @@ skipping a chart version that is already there:
 
 - **GitHub Actions** pushes it to `oci://ghcr.io/<owner>/<repo>/charts`
   (lowercased) on a `vX.Y.Z` tag, after the images are built. The chart job
-  first checks that the chart's `appVersion` matches the tag, because the chart
-  pulls `v<appVersion>` by default.
+  first checks that the chart's `version` and `appVersion` both match the tag:
+  the chart is released with the app, and pulls `v<appVersion>` by default.
 - **GitLab CI** uploads it to the project's Package Registry (Helm channel
   `$PWNED_HELM_CHANNEL`, default `stable`).
 
 Set `PWNED_CHART_REPO` (`oci://host/path`) to push to another OCI registry
-instead. To release: bump `appVersion` (and `version`) in `Chart.yaml`, commit,
-then push the matching `vX.Y.Z` tag.
+instead. To release X.Y.Z: set `version` and `appVersion` in `Chart.yaml` and
+`__version__` in `src/api/main.py` to X.Y.Z (the tests fail if they differ),
+commit, then push the tag `vX.Y.Z`.
 
 New GHCR packages may start out private. After the first release, set each
 package (`pwned-api`, `pwned-api-s3`, `pwned-downloader` and

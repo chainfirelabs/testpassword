@@ -70,7 +70,7 @@ build:verify:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 
 # Lint, render and kubeconform every Helm chart profile; on tags, check that
-# the chart's appVersion matches the tag. Same image as OCIProxy's chart lint.
+# the chart's version and appVersion match the tag. Same image as OCIProxy's chart lint.
 test:chart:
   stage: test
   image:

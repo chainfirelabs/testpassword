@@ -85,7 +85,7 @@ CACHE_SIZE = int(os.environ.get("PWNED_CACHE_SIZE", "512"))
 if not 0 <= CACHE_SIZE <= 4096:
     raise RuntimeError("PWNED_CACHE_SIZE must be between 0 and 4096")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-__version__ = "1.3.0"
+__version__ = "1.3.1"
 # Shown bottom left of the web UI as "TestPassword v<version>".
 INDEX_HTML = (STATIC_DIR / "index.html").read_text(encoding="utf-8").replace("__APP_VERSION__", __version__)
 

@@ -38,8 +38,8 @@ Each release publishes the chart as an OCI artifact next to its images. No
 
 ```sh
 helm install testpassword oci://ghcr.io/chainfirelabs/testpassword/charts/testpassword \
-  --version 0.5.0 -n testpassword --create-namespace -f my-values.yaml
-helm show values oci://ghcr.io/chainfirelabs/testpassword/charts/testpassword --version 0.5.0
+  --version 1.3.1 -n testpassword --create-namespace -f my-values.yaml
+helm show values oci://ghcr.io/chainfirelabs/testpassword/charts/testpassword --version 1.3.1
 ```
 
 Flux can track it with an OCI `HelmRepository`:
@@ -298,7 +298,10 @@ How ingest runs:
   scheduled one waits instead of clashing. Don't point compose ingest at the
   same export at the same time.
 - **Time limit:** a run is stopped after `ingest.activeDeadlineSeconds`
-  (12h by default).
+  (48h by default). A direct download to fast local storage takes a few hours,
+  but SHA1 to NFS through a proxy has been seen to need more than 12h. A run
+  that hits the limit fails with `DeadlineExceeded` and leaves the data marked
+  incomplete until a later run finishes.
 - **Install Job:** the one started by `ingest.runOnInstall` survives later
   upgrades and is removed `ingest.ttlSecondsAfterFinished` after it ends.
 

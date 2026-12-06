@@ -3,8 +3,9 @@
 # GitHub Actions, GitLab CI or a local shell. Needs helm, python3 and PyYAML;
 # installs a pinned, checksum-verified kubeconform if none is on PATH.
 #
-# On a tag build (vX.Y.Z), also checks that the chart's appVersion matches the
-# tag, since the chart's default image tag is "v" + appVersion.
+# On a tag build (vX.Y.Z), also checks that the chart's version and appVersion
+# both match the tag: the chart is released with the app, and its default image
+# tag is "v" + appVersion.
 set -eu
 
 KUBECONFORM_VERSION=v0.8.0
@@ -33,9 +34,10 @@ if [ -z "$tag" ] && [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
 fi
 if [ -n "$tag" ]; then
     app_version=$(sed -n 's/^appVersion: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$CHART/Chart.yaml")
-    if [ "v$app_version" != "$tag" ]; then
-        echo "Chart appVersion $app_version does not match tag $tag: bump $CHART/Chart.yaml" >&2
+    chart_version=$(sed -n 's/^version: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$CHART/Chart.yaml")
+    if [ "v$app_version" != "$tag" ] || [ "v$chart_version" != "$tag" ]; then
+        echo "Chart version $chart_version / appVersion $app_version do not match tag $tag: bump $CHART/Chart.yaml" >&2
         exit 1
     fi
-    echo "Chart appVersion $app_version matches tag $tag"
+    echo "Chart version and appVersion $app_version match tag $tag"
 fi

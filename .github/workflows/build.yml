@@ -36,7 +36,7 @@ jobs:
           python-version: "3.13"
       - run: python -m pip install pyyaml
       # Lint, render and kubeconform every chart profile; on tags, check that
-      # the chart's appVersion matches the tag.
+      # the chart's version and appVersion match the tag.
       - name: Check the Helm chart
         env:
           HTTP_PROXY: ${{ secrets.HTTP_PROXY || vars.HTTP_PROXY }}
@@ -68,7 +68,7 @@ jobs:
         run: sh ci/build.sh ${{ github.event_name != 'pull_request' && '--push' || '' }}
 
   # Publishes the chart on a vX.Y.Z tag, after the images, because the chart
-  # pulls v<appVersion> by default (the chart job checks it matches the tag).
+  # pulls v<appVersion> by default (the chart job checks both versions match the tag).
   # A chart version already published is skipped: bump Chart.yaml's version.
   publish-chart:
     if: startsWith(github.ref, 'refs/tags/v')

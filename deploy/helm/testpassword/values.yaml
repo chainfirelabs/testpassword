@@ -116,7 +116,7 @@ ingest:
     url: ""                  # e.g. http://squid.example.lan:3128
     existingSecret: ""       # instead of url: a Secret with key `url`, for a URL with credentials
     noProxy: "localhost,127.0.0.1,.svc,.cluster.local"   # add an S3 endpoint the proxy can't reach
-  activeDeadlineSeconds: 43200   # 12h; a full ingest takes hours, longer on NFS
+  activeDeadlineSeconds: 172800  # 48h; SHA1 over NFS or a proxy can take well over 12h
   backoffLimit: 1
   ttlSecondsAfterFinished: 604800   # the runOnInstall Job is removed a week after it ends
   resources: {}

@@ -2,11 +2,11 @@ apiVersion: v2
 name: testpassword
 description: Offline Have I Been Pwned password checker (web UI and API) with its data ingest job
 type: application
-# Chart version; bump on any chart change.
-version: 0.5.0
-# The application version: matches __version__ in src/api/main.py. Images are
-# tagged with the git tag, so the default image tag is "v" + appVersion.
-appVersion: "1.3.0"
+# The chart is released with the app: version and appVersion are always the
+# same, and match __version__ in src/api/main.py and the git tag vX.Y.Z.
+# Images are tagged with the git tag, so the default image tag is "v" + appVersion.
+version: 1.3.1
+appVersion: "1.3.1"
 kubeVersion: ">=1.23.0-0"
 keywords: [password, hibp, pwned, breach, security]
 home: https://chainfirelabs.com
