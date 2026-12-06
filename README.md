@@ -46,7 +46,7 @@ options:
 
 ```sh
 helm install testpassword oci://ghcr.io/chainfirelabs/testpassword/charts/testpassword \
-  --version 1.3.1 -n testpassword --create-namespace -f my-values.yaml
+  --version 1.3.2 -n testpassword --create-namespace -f my-values.yaml
 ```
 
 Images are published to `ghcr.io/chainfirelabs/testpassword/` as `pwned-api`,
@@ -131,9 +131,12 @@ your server.
   `external-s3` (your bucket). `standalone-s3` (bundled SeaweedFS) and
   `split` are gone. To serve from a second host, run `external-s3` there with
   read-only keys and skip the ingest step.
-- The Helm chart is versioned with the app: chart `1.3.1` deploys TestPassword
-  1.3.1. Earlier chart versions (0.5.x) shipped with 1.3.0. The chart's default
+- The Helm chart is versioned with the app: chart `1.3.2` deploys TestPassword
+  1.3.2. Earlier chart versions (0.5.x) shipped with 1.3.0. The chart's default
   ingest time limit is now 48h.
+- A first download that was stopped part-way no longer makes every later run
+  fail with "Output directory ... already exists and is not empty": the next
+  run downloads it again from the start.
 - Third-party images are pinned by their most specific version tag instead of
   a digest, so rebuilding picks up base-image security patches.
 

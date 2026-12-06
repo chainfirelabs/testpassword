@@ -53,11 +53,12 @@ sitting silent.
   atomically writes `complete.json`. A failure leaves the format incomplete.
 - Concurrent jobs for the same format are serialized by a filesystem lock.
   Different formats run independently.
-- Downloads are incremental. An interrupted dataset with no index may need `-o`:
-
-  ```sh
-  docker compose run --rm download-sha1 sha1 -o
-  ```
+- Downloads are incremental once a run has finished: the downloader saves its
+  `sha1.index`/`ntlm.index` (one ETag per range) at the end of a run, and later
+  runs only fetch the ranges that changed. A run stopped before the end saves
+  no index, so there is nothing to resume from. The next run detects the
+  leftover files and downloads every range again over them (it passes the
+  downloader `-o` itself and logs that it is doing so).
 
 - An existing dataset needs one validation pass before negative results count as
   conclusive. This reads the whole dataset without downloading it:

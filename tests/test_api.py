@@ -325,6 +325,35 @@ class Ingestion(unittest.TestCase):
                         manage.main()
                         self.assertIsNotNone(dataset.local_marker(directory, 'sha1'))
 
+    def test_download_overwrites_only_after_an_interrupted_run_without_index(self):
+        # (index present, partial files present, extra args) -> expect -o
+        cases = [
+            ('fresh directory', False, False, [], False),
+            ('interrupted first download', False, True, [], True),
+            ('refresh after a complete download', True, True, [], False),
+            ('user already passed -o', False, True, ['-o'], False),
+            ('user passed --force', False, True, ['--force'], False),
+        ]
+        for name, index, partial, extra, expect in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp:
+                directory = Path(temp) / 'pwnedpasswords'
+                directory.mkdir()
+                if partial:
+                    (directory / '00000.txt').write_text('A'*35 + ':1\n')
+                if index:
+                    (directory / 'sha1.index').write_text('00000\ttag\n')
+                commands = []
+                class Process:
+                    def __init__(self, command): commands.append(command)
+                    def wait(self): return 1
+                    def send_signal(self, number): pass
+                with patch.object(manage.subprocess, 'Popen', Process):
+                    with self.assertRaises(RuntimeError):
+                        manage.run_download(Path(temp), 'sha1', extra)
+                (command,) = commands
+                self.assertEqual(command.count('-o'), 1 if expect or '-o' in extra else 0, command)
+                self.assertEqual(command[-len(extra):] if extra else [], extra)
+
     def test_ingest_checks_bucket_then_downloads_everything_before_publishing(self):
         calls = []
         with patch.object(manage, 'run_download', lambda root, fmt, extra: calls.append(('download', fmt))), \

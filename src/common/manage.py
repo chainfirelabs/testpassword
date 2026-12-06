@@ -162,6 +162,23 @@ def locked(root, fmt, action):
         yield
 
 
+OVERWRITE_ARGS = ('-o', '--overwrite', '--force')
+
+
+def interrupted_without_index(directory, fmt):
+    """True for range files left by a run that never finished.
+
+    The downloader saves <fmt>.index (its record of downloaded ranges) only at
+    the end of a run, and refuses to write into a non-empty directory that has
+    no index unless given -o. So a first download stopped part-way (time
+    limit, node restart, OOM kill) would make every later run fail at once.
+    """
+    if (directory / f'{fmt}.index').exists():
+        return False
+    with os.scandir(directory) as entries:  # stop at the first file: ~1M on NFS
+        return any(entry.is_file() for entry in entries)
+
+
 def run_download(root, fmt, extra=()):
     directory = root / FORMATS[fmt][0]
     root.mkdir(parents=True, exist_ok=True)
@@ -171,6 +188,12 @@ def run_download(root, fmt, extra=()):
         command = ['/usr/local/bin/haveibeenpwned-downloader', str(directory), '-p', '32']
         if fmt == 'ntlm':
             command.append('-n')
+        if not any(arg in OVERWRITE_ARGS for arg in extra) and interrupted_without_index(directory, fmt):
+            # With no index there is nothing to resume from: every range is
+            # downloaded again, replacing the partial files in place.
+            log(f'download {fmt}: found files from an interrupted download and no {fmt}.index; '
+                'downloading every range again over them (-o)')
+            command.append('-o')
         log(f'download {fmt}: starting; the downloader reports "Hash ranges processed" each percent')
         started = time.monotonic()
         process = subprocess.Popen(command + list(extra))
